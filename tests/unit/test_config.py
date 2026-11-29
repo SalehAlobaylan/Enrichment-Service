@@ -16,7 +16,7 @@ def test_defaults() -> None:
     assert s.EXTRACT_TIMEOUT_SEC == 30
 
     # LLM defaults: Gemini 3.5 Flash primary → DeepSeek fallback.
-    # If this changes, update .env.example + skills/cranl-deploy/SKILL.md
+    # If this changes, update .env.example and the Enrichment configuration docs
     # + the LLM section in Enrichment-Service/CLAUDE.md to match.
     assert s.LLM_PROVIDER == "gemini"
     assert s.LLM_MODEL == "gemini-3.5-flash"
