@@ -28,6 +28,9 @@ from src.common.migration_control import router as migration_router
 from src.common.routes import admin, artifact_recovery, health
 from src.common.utils.logging import get_logger, setup_logging
 from src.common.workload_admission import WorkloadAdmission, WorkloadExecutors
+from src.decision import routes as decision_routes
+from src.decision.backends import MonidJevBackend, StructuredLLMBackend
+from src.decision.client import DecisionClient
 from src.extraction.routes import extract
 from src.llm.clients.llm import LLMClient
 from src.llm.clients.llm_cache import LLMCache
@@ -162,6 +165,19 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.workload_admission = workload_admission
     app.state.workload_executors = workload_executors
     app.state.spend_meter = spend_meter
+    app.state.decision_client = DecisionClient(
+        primary_backend=MonidJevBackend(
+            api_key=settings.MONID_API_KEY,
+            base_url=settings.MONID_BASE_URL,
+            model=settings.DECISION_JEV_MODEL,
+        ),
+        fallback_backend=StructuredLLMBackend(llm_client),
+        cms_client=cms_client,
+        redis_cache=redis_llm,
+        spend_meter=spend_meter,
+        allowance_cache=getattr(llm_client, "_allowance_cache", None),
+        workload_admission=workload_admission,
+    )
 
     async def publish_lane_snapshot(lane: str) -> None:
         """Publish a compact, current Enrichment view to CMS.
@@ -262,6 +278,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(topic_digest.router, prefix="/v1")
         app.include_router(chapters.router, prefix="/v1")
         app.include_router(chapter_proposal.router, prefix="/v1")
+        app.include_router(decision_routes.router, prefix="/v1")
         app.include_router(operator_reason.router, prefix="/v1/operator")
         app.include_router(admin.router, prefix="/v1")
         app.include_router(artifact_recovery.router, prefix="/internal/artifact-recovery")

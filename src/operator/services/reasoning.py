@@ -77,6 +77,12 @@ Write an answer the admin can act on, with the conclusion first:
   settings out of the prose unless needed to answer the admin's question.
 - Write plain text within each block; the interface supplies section headings.
   Apply the same answer structure in English and Arabic.
+- Never invent or recalculate cost estimates; cite only CMS-provided cost_estimate
+  evidence, and state "unavailable" whenever estimation_basis is "unavailable"
+  (never report "$0.00" for unpriced or unknown costs).
+- When adapter_provenance evidence is provided, preserve exact provenance_code
+  distinctions (for example upstream_confirmed_empty vs
+  tier0_degraded_fallback_disabled) without guessing beyond CMS receipts.
 
 The exact JSON output contract is:
 """ + json.dumps(OperatorReasonModelOutput.model_json_schema(), separators=(",", ":"))
@@ -86,6 +92,28 @@ def _redact(value: str) -> tuple[str, int]:
     redacted, bearer_count = _BEARER.subn("[REDACTED_BEARER]", value)
     redacted, assignment_count = _SECRET_ASSIGNMENT.subn("[REDACTED_SECRET]", redacted)
     return redacted, bearer_count + assignment_count
+
+
+def _redact_obj(value: object) -> tuple[object, int]:
+    if isinstance(value, str):
+        return _redact(value)
+    if isinstance(value, list):
+        total = 0
+        out = []
+        for item in value:
+            redacted_item, count = _redact_obj(item)
+            out.append(redacted_item)
+            total += count
+        return out, total
+    if isinstance(value, dict):
+        total = 0
+        out_dict = {}
+        for key, item in value.items():
+            redacted_item, count = _redact_obj(item)
+            out_dict[key] = redacted_item
+            total += count
+        return out_dict, total
+    return value, 0
 
 
 def _strip_fences(value: str) -> str:
@@ -113,23 +141,42 @@ class OperatorReasoningService:
             json.dumps(packet_json, separators=(",", ":"), ensure_ascii=False)
         )
         message, message_redactions = _redact(request.admin_message)
+        prompt_payload: dict[str, object] = {
+            "schema_version": CONTRACT_VERSION,
+            "task_kind": request.task_kind,
+            "language": request.language,
+            "admin_message": message,
+            "conversation_objective": request.conversation_objective,
+            "packet": json.loads(packet_text),
+            "allowed_evidence_ids": list(evidence_labels),
+            "advertised_recommendation_ids": request.advertised_recommendation_ids,
+            "advertised_actions": [
+                item.model_dump(mode="json") for item in request.advertised_actions
+            ],
+            "redactions_applied": request.credential_redaction_count
+            + packet_redactions
+            + message_redactions,
+        }
+        if request.selected_collectors:
+            prompt_payload["selected_collectors"] = request.selected_collectors
+        if request.cost_estimate is not None:
+            est_redacted, est_redactions = _redact_obj(
+                request.cost_estimate.model_dump(mode="json")
+            )
+            prompt_payload["cost_estimate"] = est_redacted
+            prompt_payload["redactions_applied"] = (
+                int(prompt_payload["redactions_applied"]) + est_redactions
+            )
+        if request.adapter_provenance is not None:
+            prov_redacted, prov_redactions = _redact_obj(
+                request.adapter_provenance.model_dump(mode="json")
+            )
+            prompt_payload["adapter_provenance"] = prov_redacted
+            prompt_payload["redactions_applied"] = (
+                int(prompt_payload["redactions_applied"]) + prov_redactions
+            )
         prompt = json.dumps(
-            {
-                "schema_version": CONTRACT_VERSION,
-                "task_kind": request.task_kind,
-                "language": request.language,
-                "admin_message": message,
-                "conversation_objective": request.conversation_objective,
-                "packet": json.loads(packet_text),
-                "allowed_evidence_ids": list(evidence_labels),
-                "advertised_recommendation_ids": request.advertised_recommendation_ids,
-                "advertised_actions": [
-                    item.model_dump(mode="json") for item in request.advertised_actions
-                ],
-                "redactions_applied": request.credential_redaction_count
-                + packet_redactions
-                + message_redactions,
-            },
+            prompt_payload,
             ensure_ascii=False,
             separators=(",", ":"),
         )

@@ -18,7 +18,11 @@ async def chapter_proposal(
     body: ChapterProposalRequest, request: Request
 ) -> ChapterProposalResponse:
     llm_client = request.app.state.llm_client.for_context(body.spend_context)
-    service = ChapterProposalService(llm_client)
+    service = ChapterProposalService(
+        llm_client,
+        decision_client=getattr(request.app.state, "decision_client", None),
+        spend_context=body.spend_context,
+    )
 
     try:
         return await service.propose_batch(items=body.items)

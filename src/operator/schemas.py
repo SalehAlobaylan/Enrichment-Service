@@ -151,6 +151,63 @@ class OperatorRecommendedAction(BaseModel):
     target_ids: list[str] = Field(min_length=1, max_length=20)
 
 
+class OperatorCostEstimateRef(BaseModel):
+    """Read-only CMS-computed pre-flight cost estimate (Plan 06 §2.2)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    estimation_basis: Literal["exact", "bounded_upper", "unavailable"]
+    unavailable_reason: str | None = Field(default=None, max_length=200)
+    estimated_items_affected: int = Field(ge=0)
+    estimated_external_calls: int = Field(default=0, ge=0)
+    estimated_external_usd: str | None = Field(default=None, max_length=40)
+    estimated_llm_usd: str | None = Field(default=None, max_length=40)
+    estimated_stt_minutes: float = Field(default=0.0, ge=0.0)
+    estimated_stt_usd: str | None = Field(default=None, max_length=40)
+    estimated_total_usd: str | None = Field(default=None, max_length=40)
+    budget_utilization_after_pct: float | None = Field(default=None, ge=0.0)
+    price_book_as_of: str = Field(default="", max_length=64)
+    estimate_digest: str = Field(default="", max_length=64)
+
+
+class OperatorAdapterProvenanceEntryRef(BaseModel):
+    """Read-only CMS-computed adapter provenance entry (Plan 06 §2.3)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    capability: str = Field(min_length=1, max_length=64)
+    adapter_id: str = Field(min_length=1, max_length=160)
+    tier: int = Field(ge=0, le=3)
+    provenance_code: Literal[
+        "upstream_confirmed_empty",
+        "tier0_degraded_fallback_disabled",
+        "tier1_quota_exhausted_tier2_capped",
+        "adapter_schema_drift",
+        "unknown_missing_receipt",
+        "not_enabled",
+    ]
+    calls_total: int = Field(default=0, ge=0)
+    calls_ok: int = Field(default=0, ge=0)
+    calls_empty: int = Field(default=0, ge=0)
+    calls_rate_limited: int = Field(default=0, ge=0)
+    calls_schema_drift: int = Field(default=0, ge=0)
+    calls_provider_err: int = Field(default=0, ge=0)
+    calls_budget_blocked: int = Field(default=0, ge=0)
+    settled_cost_usd: str = Field(default="0", max_length=40)
+    ready_items_yielded: int = Field(default=0, ge=0)
+    deep_link: str = Field(default="", max_length=300)
+
+
+class OperatorAdapterProvenanceRef(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    collector_key: str = Field(default="external_providers.adapter_health", max_length=100)
+    status: Literal["ok", "not_enabled", "unavailable"]
+    window_hours: int = Field(default=24, ge=1, le=720)
+    entries: list[OperatorAdapterProvenanceEntryRef] = Field(default_factory=list, max_length=25)
+    deep_links: list[str] = Field(default_factory=list, max_length=10)
+
+
 class OperatorReasonRequest(BaseModel):
     spend_override_id: str | None = Field(default=None, max_length=36)
     model_config = ConfigDict(extra="forbid")
@@ -168,6 +225,9 @@ class OperatorReasonRequest(BaseModel):
     advertised_actions: list[OperatorRecommendedAction] = Field(default_factory=list, max_length=20)
     data_categories: list[str] = Field(default_factory=list, max_length=30)
     credential_redaction_count: int = Field(default=0, ge=0)
+    selected_collectors: list[str] = Field(default_factory=list, max_length=16)
+    cost_estimate: OperatorCostEstimateRef | None = None
+    adapter_provenance: OperatorAdapterProvenanceRef | None = None
 
 
 class OperatorResponseBlock(BaseModel):

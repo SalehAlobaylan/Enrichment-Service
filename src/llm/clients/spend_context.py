@@ -54,18 +54,18 @@ class SpendAllowanceCache:
             return dict(allowed=True, reason="governor_unavailable", ledger_health="unavailable")
         return entry[1]
 
-    async def authorize(self, context: SpendContext) -> None:
+    async def authorize(self, context: SpendContext, spend_class: str = "llm") -> None:
         # Exemptions are a fixed registry, never a caller-provided bypass bit.
         if context.serving_exempt and context.trigger_source in {"serving_news_summary"}:
             return
-        answer = context.admission or self.check(context)
+        answer = context.admission or self.check(context, spend_class=spend_class)
         if answer.get("reason") == "governor_unavailable" and self.meter is not None:
             self.meter.guard_unavailable(context.tenant_id)
         if not answer.get("allowed", True):
             if context.override_id:
                 try:
                     answer = await self.client.get_ai_spend_allowance(
-                        context.tenant_id, "llm", context.trigger_source, context.override_id
+                        context.tenant_id, spend_class, context.trigger_source, context.override_id
                     )
                 except Exception:
                     if self.meter is not None:

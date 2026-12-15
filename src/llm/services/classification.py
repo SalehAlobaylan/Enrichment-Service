@@ -4,7 +4,10 @@ import json
 from src.common.middleware.error_handler import BudgetCappedError
 from src.common.utils.logging import get_logger
 from src.common.utils.metrics import llm_output_invalid_total
+from src.decision.client import DecisionClient
+from src.decision.schemas import ChoiceOutcome
 from src.llm.clients.llm import LLMClient
+from src.llm.clients.spend_context import SpendContext
 from src.llm.schemas.classify import AccountClassResult, AccountToClassify
 
 logger = get_logger(__name__)
@@ -52,8 +55,15 @@ class AccountClassificationService:
     Bounded concurrency; any failure/garbage degrades to "other".
     """
 
-    def __init__(self, llm_client: LLMClient):
+    def __init__(
+        self,
+        llm_client: LLMClient,
+        decision_client: DecisionClient | None = None,
+        spend_context: SpendContext | None = None,
+    ):
         self.llm = llm_client
+        self.decision_client = decision_client
+        self.spend_context = spend_context or SpendContext()
 
     async def classify(self, accounts: list[AccountToClassify]) -> list[AccountClassResult]:
         # Do not construct an unbounded task list from caller input. The schema
@@ -98,6 +108,41 @@ class AccountClassificationService:
         return [result for result in results if result is not None]
 
     async def _classify_one(self, handle: str, name: str, bio: str) -> str:
+        # Plan 04 System-One cascade when decision_client is wired & task policy is shadow/active.
+        if self.decision_client is not None:
+            policy = await self.decision_client.get_task_policy(
+                self.spend_context.tenant_id, "account_class_v1"
+            )
+            state = {
+                "subject_id": handle.strip(),
+                "handle": handle.strip(),
+                "name": (name or "").strip(),
+                "bio": (bio or "").strip()[:MAX_BIO_CHARS],
+            }
+            if policy.mode == "active":
+                try:
+                    s1 = await self.decision_client.evaluate_one(
+                        "account_class_v1", state, self.spend_context, policy_override=policy
+                    )
+                    choice = s1.outcomes.get("account_class")
+                    if (
+                        not s1.escalate_s2
+                        and isinstance(choice, ChoiceOutcome)
+                        and choice.selected in VALID
+                    ):
+                        return choice.selected
+                except BudgetCappedError:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("classify_s1_fallback_to_s2", handle=handle, error=str(exc))
+            elif policy.mode == "shadow":
+                try:
+                    await self.decision_client.evaluate_one(
+                        "account_class_v1", state, self.spend_context, policy_override=policy
+                    )
+                except Exception:
+                    pass
+
         user_prompt = "Untrusted profile data (JSON):\n" + json.dumps(
             {
                 "handle": handle.strip(),

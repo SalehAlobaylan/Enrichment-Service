@@ -231,3 +231,29 @@ model_loaded = Gauge(
     "Whether a model is loaded (1=yes, 0=no)",
     ["model_name"],
 )
+
+# ─── System-One Calibrated Decision Engine (Plan 04) ────────
+
+decision_requests_total = Counter(
+    "enrichment_decision_requests_total",
+    "System-One decision engine requests by task, backend, and outcome.",
+    ["task_key", "backend", "outcome"],
+)
+
+decision_output_invalid_total = Counter(
+    "enrichment_decision_output_invalid_total",
+    "System-One backend responses rejected by strict probability/schema validation.",
+    ["task_key", "reason"],
+)
+
+decision_cache_hits_total = Counter(
+    "enrichment_decision_cache_hits_total",
+    "System-One content-addressable cache hits.",
+    ["task_key", "backend"],
+)
+
+decision_s2_escalations_total = Counter(
+    "enrichment_decision_s2_escalations_total",
+    "Borderline System-One cases escalated to System-Two generative LLM.",
+    ["task_key", "reason"],
+)

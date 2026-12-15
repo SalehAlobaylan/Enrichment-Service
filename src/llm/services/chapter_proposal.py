@@ -5,7 +5,10 @@ from pydantic import ValidationError
 
 from src.common.middleware.error_handler import BudgetCappedError
 from src.common.utils.logging import get_logger
+from src.decision.client import DecisionClient
+from src.decision.schemas import NoulOutcome, ScoreOutcome
 from src.llm.clients.llm import LLMClient
+from src.llm.clients.spend_context import SpendContext
 from src.llm.schemas.chapter_proposal import (
     ChapterProposal,
     ChapterProposalItem,
@@ -61,8 +64,15 @@ PROPOSAL_PER_CASE_TIMEOUT_SECONDS = 12
 
 
 class ChapterProposalService:
-    def __init__(self, llm_client: LLMClient):
+    def __init__(
+        self,
+        llm_client: LLMClient,
+        decision_client: DecisionClient | None = None,
+        spend_context: SpendContext | None = None,
+    ):
         self.llm = llm_client
+        self.decision_client = decision_client
+        self.spend_context = spend_context or SpendContext()
 
     async def propose_batch(self, items: list[ChapterProposalItem]) -> ChapterProposalResponse:
         items = items[:MAX_PROPOSAL_BATCH_SIZE]
@@ -104,6 +114,85 @@ class ChapterProposalService:
 
     async def _propose_one(self, item: ChapterProposalItem) -> ChapterProposal | None:
         transcript = (item.transcript or "")[:MAX_TRANSCRIPT_CHARS]
+        # Plan 04 System-One -> System-Two cascade for Media Studio Clearance Autopilot.
+        if self.decision_client is not None:
+            policy = await self.decision_client.get_task_policy(
+                self.spend_context.tenant_id, "studio_chapter_clearance_v1"
+            )
+            s1_state = {
+                "subject_id": item.id,
+                "title": item.title,
+                "parent_title": item.parent_title,
+                "review_reason": item.review_reason,
+                "review_code": item.review_code,
+                "duration_sec": item.duration_sec,
+                "confidence": item.confidence,
+                "standalone_score": item.standalone_score,
+                "contains_sponsor": item.contains_sponsor,
+                "transcript": transcript,
+            }
+            if policy.mode == "active":
+                try:
+                    s1 = await self.decision_client.evaluate_one(
+                        "studio_chapter_clearance_v1",
+                        s1_state,
+                        self.spend_context,
+                        policy_override=policy,
+                    )
+                    if not s1.escalate_s2:
+                        dur = s1.outcomes["duration_ok"]
+                        spon = s1.outcomes["no_sponsor_overlap"]
+                        start_ok = s1.outcomes["coherent_start"]
+                        end_ok = s1.outcomes["coherent_end"]
+                        score = s1.outcomes["standalone_coherence"]
+                        if (
+                            isinstance(dur, NoulOutcome)
+                            and isinstance(spon, NoulOutcome)
+                            and isinstance(start_ok, NoulOutcome)
+                            and isinstance(end_ok, NoulOutcome)
+                            and isinstance(score, ScoreOutcome)
+                        ):
+                            probs = [dur.prob, spon.prob, start_ok.prob, end_ok.prob]
+                            all_pass = (
+                                all(p > policy.s2_cascade_high_p for p in probs)
+                                and score.weighted_score >= 3.5
+                            )
+                            proposal_verdict = "publish" if all_pass else "reject"
+                            conf = min(probs) if all_pass else max(1.0 - min(probs), 0.5)
+                            rationale = (
+                                f"System-One calibrated clearance ({s1.backend_model}): "
+                                f"standalone {score.weighted_score:.1f}/5, "
+                                f"high-certainty {proposal_verdict}."
+                            )
+                            return ChapterProposal.model_validate(
+                                {
+                                    "id": item.id,
+                                    "proposal": proposal_verdict,
+                                    "confidence": round(max(0.0, min(1.0, conf)), 4),
+                                    "rationale": rationale[:MAX_RATIONALE_CHARS],
+                                    "checked": {
+                                        "duration_ok": dur.prob >= 0.5,
+                                        "no_sponsor_overlap": spon.prob >= 0.5,
+                                        "coherent_start": start_ok.prob >= 0.5,
+                                        "coherent_end": end_ok.prob >= 0.5,
+                                    },
+                                }
+                            )
+                except BudgetCappedError:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("chapter_proposal_s1_fallback_to_s2", id=item.id, error=str(exc))
+            elif policy.mode == "shadow":
+                try:
+                    await self.decision_client.evaluate_one(
+                        "studio_chapter_clearance_v1",
+                        s1_state,
+                        self.spend_context,
+                        policy_override=policy,
+                    )
+                except Exception:
+                    pass
+
         user_prompt = (
             f"Title: {item.title}\n"
             f"Parent: {item.parent_title}\n"

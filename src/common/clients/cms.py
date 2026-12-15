@@ -203,6 +203,37 @@ class CMSClient:
             circuit_breaker=self.telemetry_circuit_breaker,
         )
 
+    async def get_decision_policies(self, tenant_id: str = "default") -> dict[str, dict[str, Any]]:
+        """GET /internal/decision/policies — fetch per-tenant System-One task policies."""
+        data = await self._request(
+            "GET",
+            "/internal/decision/policies",
+            params={"tenant_id": tenant_id},
+            metric_label="get_decision_policies",
+            circuit_breaker=self.telemetry_circuit_breaker,
+        )
+        policies = data.get("policies") if isinstance(data, dict) else []
+        out: dict[str, dict[str, Any]] = {}
+        if isinstance(policies, list):
+            for p in policies:
+                if isinstance(p, dict) and isinstance(p.get("task_key"), str):
+                    out[p["task_key"]] = p
+        return out
+
+    async def emit_decision_observations(
+        self, observations: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        """POST /internal/decision/observations — persist frozen System-One calibration rows."""
+        if not observations:
+            return {"accepted": 0}
+        return await self._request(
+            "POST",
+            "/internal/decision/observations",
+            json={"observations": observations[:100]},
+            metric_label="emit_decision_observations",
+            circuit_breaker=self.telemetry_circuit_breaker,
+        )
+
     async def put_pipeline_lane_snapshot(
         self, lane: str, payload: dict[str, Any]
     ) -> dict[str, Any]:

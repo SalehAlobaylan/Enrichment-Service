@@ -17,7 +17,9 @@ async def classify_accounts(
     """Classify ambiguous source accounts (OFFICIAL/NEWS/PERSON/OTHER) the
     deterministic CMS pass could not resolve. Per-account cached LLM call."""
     service = AccountClassificationService(
-        request.app.state.llm_client.for_context(body.spend_context)
+        request.app.state.llm_client.for_context(body.spend_context),
+        decision_client=getattr(request.app.state, "decision_client", None),
+        spend_context=body.spend_context,
     )
     try:
         results = await service.classify(body.accounts)

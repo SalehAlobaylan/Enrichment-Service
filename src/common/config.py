@@ -76,6 +76,11 @@ class Settings(BaseSettings):
     LLM_GEMINI_MODEL: str = ""
     LLM_DEEPSEEK_MODEL: str = "deepseek-chat"
 
+    # System-One Calibrated Decision Engine (Plan 04 — boot-time infra/model selectors only)
+    MONID_API_KEY: str = ""
+    MONID_BASE_URL: str = "https://api.monid.ai"
+    DECISION_JEV_MODEL: str = "jev-latest"
+
     # Timeouts — TRANSCRIBE_TIMEOUT_SEC moved to Media-Service.
     EXTRACT_TIMEOUT_SEC: int = 30
     # CMS snapshots and durable stage transitions may wait behind long-form

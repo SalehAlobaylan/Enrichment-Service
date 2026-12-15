@@ -19,6 +19,7 @@ WORKLOAD_CAPACITY = {
     "rerank": 1,
     "extraction": 4,
     "llm_sync": 4,
+    "decision_s1": 8,
 }
 ADMISSION_WAIT_SEC = 0.05
 RETRY_AFTER_SEC = 1

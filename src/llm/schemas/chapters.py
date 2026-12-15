@@ -22,6 +22,33 @@ class ProviderChapter(BaseModel):
     source: str
 
 
+HookType = Literal[
+    "result_first",
+    "question",
+    "story",
+    "contrarian",
+    "insight",
+    "transition_weak",
+]
+
+
+class CommentAnchorInput(BaseModel):
+    """Sanitized crowd-validated timestamp anchor from top video comments."""
+
+    timestamp_ms: int = Field(ge=0)
+    like_weight: float = Field(default=0.0, ge=0)
+    cluster_count: int = Field(default=1, ge=1)
+    excerpt_clean: str = Field(default="", max_length=120)
+
+
+class HeatmapPeakInput(BaseModel):
+    """Normalized replay heatmap peak interval."""
+
+    start_sec: float = Field(ge=0)
+    end_sec: float = Field(ge=0)
+    value: float = Field(ge=0, le=1)
+
+
 class ChaptersGenerateRequest(SpendRequest):
     windows: list[ChapterWindow] = Field(..., min_length=1)
     # auto = natural/variable count; count = ~target_count; duration = ~target each.
@@ -33,6 +60,8 @@ class ChaptersGenerateRequest(SpendRequest):
     with_summary: bool = True
     language: str | None = None
     provider_chapters: list[ProviderChapter] = Field(default_factory=list, max_length=600)
+    comment_anchors: list[CommentAnchorInput] = Field(default_factory=list, max_length=15)
+    heatmap_peaks: list[HeatmapPeakInput] = Field(default_factory=list, max_length=15)
 
 
 class GeneratedChapter(BaseModel):
@@ -50,6 +79,10 @@ class GeneratedChapter(BaseModel):
     standalone_score: float = Field(default=0.72, ge=0, le=1)
     contains_sponsor_or_intro: bool = False
     needs_review_reason: str | None = None
+    # Plan 03 first-30s audio hook audit metadata.
+    hook_score: float | None = Field(default=None, ge=0, le=1)
+    hook_type: HookType | None = None
+    hook_payoff_sec: int | None = Field(default=None, ge=0, le=120)
 
 
 class ChaptersGenerateResponse(BaseModel):
