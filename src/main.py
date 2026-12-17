@@ -39,6 +39,7 @@ from src.llm.routes import (
     chapter_proposal,
     chapters,
     classify,
+    short_form,
     summarize,
     topic_digest,
     topic_label,
@@ -273,6 +274,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(extract.router, prefix="/v1")
         app.include_router(translate.router, prefix="/v1")
         app.include_router(summarize.router, prefix="/v1")
+        app.include_router(short_form.router, prefix="/v1")
         app.include_router(topic_label.router, prefix="/v1")
         app.include_router(classify.router, prefix="/v1")
         app.include_router(topic_digest.router, prefix="/v1")
